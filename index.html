@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="CMV Live">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="color-scheme" content="light dark">
+<title>CMV Live</title>
+<style>
+:root{--ink:#1c1f24;--sub:#667085;--card:rgba(255,255,255,.65);--glass:#eef1f5;--bg:#eef3fa;--acc:#2f7de1;--tint:#2f7de159}
+@media(prefers-color-scheme:dark){:root{--ink:#f2f4f7;--sub:#9aa3b0;--card:rgba(42,46,54,.65);--glass:#2a2e36;--bg:#101318}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;min-height:100vh;font:16px/1.4 ui-rounded,"SF Pro Rounded",system-ui,sans-serif;color:var(--ink);background:linear-gradient(var(--tint),var(--bg) 65%) var(--bg) fixed;padding:calc(env(safe-area-inset-top) + 10px) 14px calc(env(safe-area-inset-bottom) + 24px)}
+h1{margin:0;font-size:28px}h2{margin:0 0 6px}h3{margin:0 0 8px;font-size:15px;font-weight:600;color:var(--sub)}
+header{display:flex;justify-content:space-between;align-items:center;margin:4px 0 12px}
+button{font:inherit;border:0;border-radius:12px;padding:9px 16px;background:var(--acc);color:#fff}
+header button{background:var(--card);color:var(--ink);font-size:20px;margin-left:8px;padding:6px 14px}
+.card{background:var(--card);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border-radius:16px;padding:14px}
+.s{fill:var(--sub);color:var(--sub)}.gl{fill:var(--glass)}.gl2{stroke:var(--sub);stroke-opacity:.3;stroke-width:.6}.sl{stroke:var(--sub)}
+#err{color:#d92d20;margin-bottom:12px}
+.hero{display:flex;flex-wrap:wrap;align-items:center;gap:10px;border-radius:24px;padding:18px}
+.tt{min-width:170px}.big{font-size:54px;font-weight:700;line-height:1.05}.gr{flex:1 1 280px;min-width:260px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px;margin-top:12px}
+.grid.t{grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}
+.vis{display:flex;justify-content:center}.vis svg{height:220px;width:auto;max-width:100%}
+.cap{margin:8px 0 0;text-align:center;font-size:19px;font-weight:600}.tile b{font-size:22px}
+#entry form{max-width:420px;margin:12vh auto;display:flex;flex-direction:column;gap:12px}
+input[type=text],#ef input{font:inherit;padding:11px;border-radius:10px;border:1px solid var(--sub);background:var(--glass);color:var(--ink)}
+#set{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px;z-index:5}
+.sheet{background:var(--bg);width:min(440px,100%);max-height:90vh;overflow:auto;display:flex;flex-direction:column;gap:6px}
+.sheet p{margin:10px 0 2px;font-weight:600}.sheet label{display:block;padding:3px 0}
+.dots{display:flex;gap:14px}.dots button{width:36px;height:36px;border-radius:50%;padding:0;border:3px solid transparent}.dots .on{border-color:var(--ink)}
+.danger{background:#d92d20;margin-top:12px}
+</style>
+</head>
+<body>
+<div id="entry" hidden>
+  <form id="ef" class="card">
+    <h1>CMV Live</h1>
+    <p class="s">Enter your Ecowitt details from ecowitt.net (Account → API). They are saved only on this device.</p>
+    <input name="a" placeholder="Application key" autocomplete="off" autocapitalize="off" required>
+    <input name="k" placeholder="API key" autocomplete="off" autocapitalize="off" required>
+    <input name="m" placeholder="Station MAC (AA:BB:CC:DD:EE:FF)" autocomplete="off" autocapitalize="off" required>
+    <button>Connect</button>
+  </form>
+</div>
+<div id="app" hidden>
+  <header><h1>CMV Live</h1><span><button id="rf" aria-label="Refresh">↻</button><button id="gear" aria-label="Settings">⚙</button></span></header>
+  <div id="err" class="card" hidden></div>
+  <section id="hero"></section>
+  <section id="inst" class="grid"></section>
+  <section id="tiles" class="grid t"></section>
+</div>
+<div id="set" hidden></div>
+<script>
+const $=s=>document.querySelector(s),clamp=(v,a,b)=>Math.min(Math.max(v,a),b);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const THEMES={Sky:'#2f7de1',Ocean:'#0fa3a3',Sunset:'#f08a24',Forest:'#2e9d5b',Night:'#8250df'};
+const SHOW=[['wind','Wind & gust'],['pressure','Barometer'],['rain','Rain today'],['sol','Sunshine'],['hum','Humidity'],['dew','Dew point'],['uv','UV index'],['graph','24-hour graph'],['feels','Feels-like'],['thermo','Thermometer']];
+let cfg={app:'',api:'',mac:'',metric:true,theme:'Sky',hide:{}};
+try{Object.assign(cfg,JSON.parse(localStorage.getItem('cmvlive')||'{}'))}catch(e){}
+const save=()=>{try{localStorage.setItem('cmvlive',JSON.stringify(cfg))}catch(e){}};
+let R=null,H=[],live=[],err='',note='',lastHist=0;
+try{live=JSON.parse(localStorage.getItem('cmvlive_pts')||'[]')}catch(e){}
+
+/* ---------- helpers ---------- */
+const M=()=>cfg.metric;
+const tc=(c,a=1)=>{if(c==null)return'gray';const t=clamp((c+10)/50,0,1);return`hsl(${Math.round(238*(1-t))} 85% 52% / ${a})`};
+const pol=(r,d,cx,cy)=>{const a=d*Math.PI/180;return[cx+r*Math.sin(a),cy-r*Math.cos(a)]};
+const f=(v,n=0,s='')=>v==null?'–':v.toFixed(n)+s;
+const T=c=>c==null?'–':M()?f(c,1,'°C'):f(c*9/5+32,1,'°F');
+const SP=k=>k==null?'–':M()?f(k,0,' km/h'):f(k*.621371,0,' mph');
+const PR=h=>h==null?'–':M()?f(h,0,' hPa'):f(h*.02953,2,' inHg');
+const RN=m=>m==null?'–':M()?f(m,1,' mm'):f(m/25.4,2,' in');
+const comp=d=>d==null?'–':['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'][Math.round(d/22.5)%16];
+
+/* ---------- instruments (inline SVG) ---------- */
+function thermo(c){
+  const fr=clamp((c+10)/50,0,1),top=190-160*fr,col=tc(c);let k='';
+  for(const v of[-10,0,10,20,30,40]){const y=190-160*(v+10)/50,l=M()?v:Math.round(v*9/5+32);
+    k+=`<line x1="31" x2="36" y1="${y}" y2="${y}" class="sl"/><text x="28" y="${y+3}" text-anchor="end" font-size="10" class="s">${l}</text>`}
+  return`<svg viewBox="0 0 90 210" width="90" height="210"><circle cx="45" cy="190" r="18" fill="#8a9099"/><rect x="36" y="20" width="18" height="170" rx="9" fill="#8a9099"/><circle cx="45" cy="190" r="16" class="gl"/><rect x="38" y="22" width="14" height="168" rx="7" class="gl"/><rect x="42" y="${top}" width="6" height="${190-top}" rx="3" fill="${col}"/><circle cx="45" cy="190" r="12" fill="${col}"/>${k}</svg>`}
+
+function baro(p){
+  const A=x=>-135+270*clamp((x-950)/100,0,1),a=A(p),
+    W=[['STORMY',-108,8],['RAIN',-60,9],['CHANGE',0,8.5],['FAIR',60,9],['VERY DRY',108,7]];
+  let act=0,bd=1e3,s='';
+  W.forEach((w,i)=>{const d=Math.abs(a-w[1]);if(d<bd){bd=d;act=i}});
+  W.forEach((w,i)=>{[...w[0]].forEach((ch,j)=>{const r=w[1]+(j-(w[0].length-1)/2)*w[2];
+    if(ch!==' ')s+=`<text transform="rotate(${r} 107 107)" x="107" y="28" text-anchor="middle" font-size="13" font-weight="700" fill="${i===act?'#d11':'#222'}">${ch}</text>`})});
+  s+=`<circle cx="107" cy="107" r="70" fill="none" stroke="#222" stroke-width="1"/>`;
+  for(let i=0;i<41;i++){const wh=i%10==0,h=wh?11:i%5==0?8:5;
+    s+=`<line x1="107" x2="107" y1="37" y2="${37+h}" stroke="#222" stroke-width="${wh?2:1}" transform="rotate(${-135+6.75*i} 107 107)"/>`}
+  for(let k=0;k<5;k++){const[x,y]=pol(47,-135+67.5*k,107,107);
+    s+=`<text x="${x}" y="${y+4}" text-anchor="middle" font-size="13" font-weight="700" fill="#222">${950+25*k}</text>`}
+  const N=(x,y,h,...ls)=>`<text x="${x}" y="${y}" text-anchor="middle" font-size="9" font-weight="700" fill="#444">${h}</text>`+ls.map((l,i)=>`<text x="${x}" y="${y+7+i*6.5}" text-anchor="middle" font-size="6" fill="#444">${l}</text>`).join('');
+  s+=N(90,83,'WET','MORE WIND')+N(124,83,'DRY','LESS WIND')+N(90,123,'FALL','for S.W.LY,','S.E, S.W.')+N(124,123,'RISE','for N.ELY,','N.W, N.E');
+  s+=`<text x="107" y="158" text-anchor="middle" font-size="9" fill="#222">hPa</text><circle cx="107" cy="107" r="15" fill="#faf2d6"/>`;
+  for(let i=0;i<8;i++)s+=`<line x1="107" x2="107" y1="92" y2="122" stroke="#a0722a" stroke-opacity=".5" transform="rotate(${22.5*i} 107 107)"/>`;
+  s+=`<g transform="rotate(${a} 107 107)"><line x1="107" y1="107" x2="107" y2="35" stroke="#1f3373" stroke-width="2.5" stroke-linecap="round"/><line x1="107" y1="107" x2="107" y2="129" stroke="#1f3373" stroke-width="2.5" stroke-linecap="round"/></g><circle cx="107" cy="107" r="6" fill="#a0722a"/>`;
+  return`<svg viewBox="0 0 214 214" width="214" height="214"><defs><linearGradient id="br" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e6b84d"/><stop offset="1" stop-color="#805314"/></linearGradient></defs><circle cx="107" cy="107" r="107" fill="url(#br)"/><circle cx="107" cy="107" r="98" fill="#faf2d6"/>${s}</svg>`}
+
+function wind(w,g,d){
+  const mx=M()?60:40,cv=k=>k==null?0:M()?k:k*.621371,A=v=>-135+270*clamp(v/mx,0,1);let s='';
+  for(let i=0;i<=mx/5;i++){const m=i%2==0,h=m?10:6;
+    s+=`<line x1="103" x2="103" y1="12" y2="${12+h}" stroke="#fff" stroke-width="${m?2:1}" transform="rotate(${A(5*i)} 103 103)"/>`}
+  for(let k=0;k<=mx/10;k++){const[x,y]=pol(67,A(10*k),103,103);
+    s+=`<text x="${x}" y="${y+4}" text-anchor="middle" font-size="13" font-weight="600" fill="#fff">${10*k}</text>`}
+  const nd=(a,l,t,wd,c)=>`<g transform="rotate(${a} 103 103)"><line x1="103" x2="103" y1="103" y2="${103-l}" stroke="${c}" stroke-width="${wd}" stroke-linecap="round"/><line x1="103" x2="103" y1="103" y2="${103+t}" stroke="${c}" stroke-width="${wd}" stroke-linecap="round"/></g>`;
+  s+=`<text x="103" y="73" text-anchor="middle" font-size="10" fill="#fff" fill-opacity=".7">${M()?'km/h':'mph'}</text>`;
+  s+=`<text x="85" y="123" text-anchor="middle" font-size="8" font-weight="700" fill="#22d3ee">WIND</text><text x="121" y="123" text-anchor="middle" font-size="8" font-weight="700" fill="#ff5a4d">GUST</text>`;
+  if(d!=null)s+=`<g transform="translate(88 143) rotate(${d+180})"><path d="M0-6L4 5L0 3L-4 5Z" fill="#fff"/></g><text x="98" y="148" font-size="12" font-weight="600" fill="#fff">${comp(d)}</text>`;
+  s+=nd(A(cv(g)),83,14,2,'#ff5a4d')+nd(A(cv(w)),75,18,3.5,'#22d3ee')+`<circle cx="103" cy="103" r="5" fill="#fff"/>`;
+  return`<svg viewBox="0 0 206 206" width="206" height="206"><defs><linearGradient id="wr" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#d9dbe0"/><stop offset="1" stop-color="#72757f"/></linearGradient></defs><circle cx="103" cy="103" r="103" fill="url(#wr)"/><circle cx="103" cy="103" r="95" fill="#1a1e29"/>${s}</svg>`}
+
+function flask(mm){
+  const m=mm||0,hh=Math.max(clamp(m/50,0,1)*150,m>0?4:0);let k='';
+  for(const v of[10,20,30,40,50]){const y=160-150*v/50,l=M()?v:(v/25.4).toFixed(1);
+    k+=`<line x1="56" x2="64" y1="${y}" y2="${y}" class="sl"/><text x="67" y="${y+3}" font-size="10" class="s">${l}</text>`}
+  return`<svg viewBox="0 0 110 170" width="110" height="170"><defs><clipPath id="fc"><rect x="8" y="10" width="46" height="150" rx="8"/></clipPath><linearGradient id="wt" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#22d3ee"/><stop offset="1" stop-color="#1d6fe0"/></linearGradient></defs><rect x="8" y="10" width="46" height="150" rx="8" class="gl"/><rect x="8" y="${160-hh}" width="46" height="${hh}" fill="url(#wt)" clip-path="url(#fc)"/><rect x="8" y="10" width="46" height="150" rx="8" fill="none" stroke="#8a9099" stroke-width="2"/>${k}</svg>`}
+
+function sun(sl){
+  const s=sl||0,f=clamp(s/1000,0,1);
+  if(s<5)return`<svg viewBox="0 0 150 150" width="150" height="150"><path d="M88 28a48 48 0 1 0 32 78a40 40 0 0 1-32-78z" fill="#8f8fe8"/><circle cx="108" cy="42" r="3" fill="#cfd0ff"/><circle cx="122" cy="62" r="2" fill="#cfd0ff"/></svg>`;
+  const c=`hsl(43 ${25+75*f}% ${40+20*f}%)`;let r='';
+  for(let i=0;i<8;i++)r+=`<line x1="75" x2="75" y1="14" y2="26" transform="rotate(${45*i} 75 75)" stroke="${c}" stroke-width="5" stroke-linecap="round"/>`;
+  return`<svg viewBox="0 0 150 150" width="150" height="150"><defs><radialGradient id="gw"><stop offset="0" stop-color="#ffd23c" stop-opacity="${.75*f}"/><stop offset="1" stop-color="#ffd23c" stop-opacity="0"/></radialGradient></defs><circle cx="75" cy="75" r="75" fill="url(#gw)"/><g transform="translate(75 75) scale(${.8+.3*f}) translate(-75 -75)">${r}<circle cx="75" cy="75" r="26" fill="${c}"/></g></svg>`}
+
+function graph(){
+  const now=Date.now(),lh=H.length?H[H.length-1].t:0,
+    P=H.concat(live.filter(p=>p.t>lh)).filter(p=>p.t>=now-864e5);
+  if(P.length<2)return`<p class="s">${esc(note||'Collecting temperature history…')}</p>`;
+  const vs=P.map(p=>p.v),mx=Math.max(...vs),mn=Math.min(...vs),lo=Math.floor(mn)-1,hi=Math.ceil(mx)+1,sp=Math.max(hi-lo,1),
+    L=34,W=400,pw=W-L,ph=174,X=t=>L+pw*(t-(now-864e5))/864e5,Y=v=>ph*(hi-v)/sp,D=c=>M()?c:c*9/5+32,
+    pts=P.map(p=>[X(p.t),Y(p.v)]),line=pts.map((q,i)=>(i?'L':'M')+q[0].toFixed(1)+' '+q[1].toFixed(1)).join(''),
+    lp=pts[pts.length-1],area=line+`L${lp[0].toFixed(1)} ${ph}L${pts[0][0].toFixed(1)} ${ph}Z`,lastC=P[P.length-1].v;
+  let st='',g='';
+  for(let i=0;i<5;i++)st+=`<stop offset="${i*25}%" stop-color="${tc(mx-(mx-mn)*i/4)}"/>`;
+  [0,.5,1].forEach(q=>{const y=ph*q;
+    g+=`<line x1="${L}" x2="${W}" y1="${y}" y2="${y}" class="gl2"/><text x="${L-4}" y="${y+3}" text-anchor="end" font-size="9" class="s">${Math.round(D(hi-sp*q))}°</text>`});
+  return`<svg viewBox="0 0 400 190" width="100%"><defs><linearGradient id="lg" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="${Y(mx)}" y2="${Y(mn)}">${st}</linearGradient></defs>${g}<path d="${area}" fill="${tc(lastC,.18)}"/><path d="${line}" fill="none" stroke="url(#lg)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="${lp[0].toFixed(1)}" cy="${lp[1].toFixed(1)}" r="4.5" fill="${tc(lastC)}"/><text x="${L}" y="187" font-size="9" class="s">-24h</text><text x="${L+pw/2}" y="187" text-anchor="middle" font-size="9" class="s">-12h</text><text x="${W}" y="187" text-anchor="end" font-size="9" class="s">now</text></svg>`}
+
+/* ---------- data ---------- */
+async function api(path,extra){
+  const u=new URL('https://api.ecowitt.net/api/v3/device/'+path),
+    p=Object.assign({application_key:cfg.app,api_key:cfg.api,mac:cfg.mac,temp_unitid:1},extra);
+  for(const k in p)u.searchParams.set(k,p[k]);
+  const r=await fetch(u.href);
+  if(!r.ok)throw new Error('Server error '+r.status);
+  const j=await r.json();
+  if(j.code!=null&&+j.code!==0)throw new Error('Ecowitt says: '+j.msg+'. Check your keys and MAC address.');
+  return j.data||{}}
+
+const g=(d,...p)=>{let o=d;for(const k of p)o=o?.[k];const n=parseFloat(o?.value);return isNaN(n)?null:n};
+
+async function load(){
+  const d=await api('real_time',{call_back:'all',pressure_unitid:3,wind_speed_unitid:7,rainfall_unitid:12});
+  R={temp:g(d,'outdoor','temperature'),feels:g(d,'outdoor','feels_like'),dew:g(d,'outdoor','dew_point'),hum:g(d,'outdoor','humidity'),
+    p:g(d,'pressure','relative'),w:g(d,'wind','wind_speed'),gust:g(d,'wind','wind_gust'),dir:g(d,'wind','wind_direction'),
+    rain:g(d,'rainfall','daily')??g(d,'rainfall_piezo','daily'),uv:g(d,'solar_and_uvi','uvi'),sol:g(d,'solar_and_uvi','solar'),
+    t:(+d.outdoor?.temperature?.time)*1000||Date.now()};
+  if(R.temp!=null&&(!live.length||R.t>live[live.length-1].t)){
+    live.push({t:R.t,v:R.temp});live=live.filter(p=>p.t>=Date.now()-864e5);
+    try{localStorage.setItem('cmvlive_pts',JSON.stringify(live))}catch(e){}}}
+
+async function hist(){
+  const z=n=>String(n).padStart(2,'0'),fm=d=>`${d.getFullYear()}-${z(d.getMonth()+1)}-${z(d.getDate())}T${z(d.getHours())}:${z(d.getMinutes())}:${z(d.getSeconds())}`;
+  try{
+    const e=new Date(),s=new Date(e-864e5),
+      d=await api('history',{start_date:fm(s),end_date:fm(e),cycle_type:'30min',call_back:'outdoor.temperature'}),
+      l=d?.outdoor?.temperature?.list;
+    if(!l)throw new Error('no history data returned');
+    H=Object.entries(l).map(([k,v])=>({t:/^\d+$/.test(k)?+k*1000:Date.parse(k.replace(' ','T')),v:parseFloat(v)}))
+      .filter(p=>p.t&&!isNaN(p.v)).sort((a,b)=>a.t-b.t);
+    note=H.length?'':'No history points yet';
+  }catch(e){note='Graph: '+e.message}}
+
+async function tick(){
+  if(!(cfg.app&&cfg.api&&cfg.mac))return;
+  try{await load();err=''}
+  catch(e){err=e instanceof TypeError?'Could not reach Ecowitt. You may be offline, or the browser is blocking the request.':e.message}
+  render();
+  if(Date.now()-lastHist>6e5){lastHist=Date.now();await hist();render()}}
+
+/* ---------- screen ---------- */
+const card=(t,v,c)=>`<div class="card"><h3>${t}</h3><div class="vis">${v}</div><p class="cap">${c}</p></div>`;
+const tile=(t,v)=>`<div class="card tile"><h3>${t}</h3><b>${v}</b></div>`;
+
+function render(){
+  const rt=document.documentElement.style;rt.setProperty('--acc',THEMES[cfg.theme]);rt.setProperty('--tint',THEMES[cfg.theme]+'59');
+  const has=cfg.app&&cfg.api&&cfg.mac;$('#entry').hidden=!!has;$('#app').hidden=!has;if(!has)return;
+  $('#err').textContent=err;$('#err').hidden=!err;
+  if(!R){$('#hero').innerHTML='<p class="s">Loading…</p>';return}
+  const h=cfg.hide,age=Date.now()-R.t,
+    up=new Date(R.t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+  $('#hero').innerHTML=`<div class="hero" style="background:${tc(R.temp,.18)}">${!h.thermo&&R.temp!=null?thermo(R.temp):''}<div class="tt"><div class="big" style="color:${tc(R.temp)}">${T(R.temp)}</div>${h.feels?'':`<div class="s">Feels like ${T(R.feels)}</div>`}<div class="s" style="font-size:13px">${age>18e5?'Last update '+up+' (data is old)':'Updated '+up}</div></div>${h.graph?'':`<div class="gr"><div class="s" style="font-size:13px">Last 24 hours</div>${graph()}</div>`}</div>`;
+  const c=[];
+  if(!h.wind)c.push(card('Wind &amp; gust',wind(R.w,R.gust,R.dir),`${SP(R.w)} ${comp(R.dir)} · gust ${SP(R.gust)}`));
+  if(!h.pressure)c.push(card('Barometer',R.p==null?'<p class="s">No data</p>':baro(R.p),PR(R.p)));
+  if(!h.rain)c.push(card('Rain today',flask(R.rain),RN(R.rain)));
+  if(!h.sol)c.push(card('Sunshine',sun(R.sol),f(R.sol,0,' W/m²')));
+  $('#inst').innerHTML=c.join('');
+  const t=[];
+  if(!h.hum)t.push(tile('Humidity',f(R.hum,0,'%')));
+  if(!h.dew)t.push(tile('Dew point',T(R.dew)));
+  if(!h.uv)t.push(tile('UV index',f(R.uv,1)));
+  $('#tiles').innerHTML=t.join('')}
+
+function setHTML(){
+  return`<div class="card sheet"><h2>Settings</h2><p>Units</p>
+<label><input type="radio" name="u" value="m" ${M()?'checked':''}> Metric (°C, km/h)</label>
+<label><input type="radio" name="u" value="i" ${M()?'':'checked'}> Imperial (°F, mph)</label>
+<p>Colour theme</p><div class="dots">${Object.keys(THEMES).map(k=>`<button type="button" data-th="${k}" title="${k}" style="background:${THEMES[k]}" class="${k===cfg.theme?'on':''}"></button>`).join('')}</div>
+<p>Show</p>${SHOW.map(([k,l])=>`<label><input type="checkbox" data-k="${k}" ${cfg.hide[k]?'':'checked'}> ${l}</label>`).join('')}
+<button type="button" id="forget" class="danger">Remove saved keys</button><button type="button" id="done">Done</button></div>`}
+
+$('#gear').onclick=()=>{$('#set').innerHTML=setHTML();$('#set').hidden=false};
+$('#rf').onclick=tick;
+$('#set').addEventListener('change',e=>{
+  const t=e.target;
+  if(t.name==='u')cfg.metric=t.value==='m';
+  if(t.dataset.k)cfg.hide[t.dataset.k]=!t.checked;
+  save();render()});
+$('#set').addEventListener('click',e=>{
+  const t=e.target;
+  if(t.dataset.th){cfg.theme=t.dataset.th;save();render();$('#set').innerHTML=setHTML()}
+  if(t.id==='done'||t===$('#set'))$('#set').hidden=true;
+  if(t.id==='forget'){cfg.app=cfg.api=cfg.mac='';R=null;save();$('#set').hidden=true;render()}});
+$('#ef').onsubmit=e=>{
+  e.preventDefault();const d=new FormData(e.target);
+  cfg.app=d.get('a').trim();cfg.api=d.get('k').trim();cfg.mac=d.get('m').trim();save();render();tick()};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)tick()});
+setInterval(tick,60000);
+
+/* Home Screen icon */
+try{const c=document.createElement('canvas');c.width=c.height=180;const x=c.getContext('2d'),gr=x.createLinearGradient(0,0,0,180);
+  gr.addColorStop(0,'#2f7de1');gr.addColorStop(1,'#7cc4ff');x.fillStyle=gr;x.fillRect(0,0,180,180);
+  x.font='110px serif';x.textAlign='center';x.textBaseline='middle';x.fillText('🌤️',90,98);
+  const l=document.createElement('link');l.rel='apple-touch-icon';l.href=c.toDataURL('image/png');document.head.appendChild(l)}catch(e){}
+
+render();tick();
+</script>
+</body>
+</html>
